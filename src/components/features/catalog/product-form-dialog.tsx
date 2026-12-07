@@ -33,8 +33,10 @@ import {
 import { computePrice, realMarginPct } from "@/modules/catalog/domain/pricing";
 import { lineCostCents } from "@/modules/catalog/domain/recipe-cost";
 import type {
+  PriceGroup,
   ProductListItem,
   ProductType,
+  Supplier,
 } from "@/modules/catalog/domain/types";
 import {
   PRODUCT_UNITS,
@@ -72,6 +74,8 @@ type RecipeLine = { componentId: string; quantity: number };
 export function ProductFormDialog({
   clubSlug,
   types,
+  priceGroups,
+  suppliers,
   products,
   open,
   onOpenChange,
@@ -82,6 +86,8 @@ export function ProductFormDialog({
 }: {
   clubSlug: string;
   types: ProductType[];
+  priceGroups: PriceGroup[];
+  suppliers: Supplier[];
   /** Catálogo completo para armar la receta (se filtran simples). */
   products: ProductListItem[];
   open: boolean;
@@ -102,6 +108,8 @@ export function ProductFormDialog({
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [typeId, setTypeId] = useState("");
+  const [priceGroupId, setPriceGroupId] = useState("");
+  const [supplierId, setSupplierId] = useState("");
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
   const [isComposite, setIsComposite] = useState(false);
@@ -127,6 +135,9 @@ export function ProductFormDialog({
   const [isPhotoPending, startPhoto] = useTransition();
   const pasteZoneRef = useRef<HTMLDivElement>(null);
   const handleFileRef = useRef<(file: File) => void>(() => {});
+
+  const selectedGroup =
+    priceGroups.find((g) => g.id === priceGroupId) ?? null;
 
   const simpleProducts = useMemo(
     () =>
@@ -156,6 +167,8 @@ export function ProductFormDialog({
     setName(v?.name ?? "");
     setCode(v?.code ?? "");
     setTypeId(v?.typeId ?? "");
+    setPriceGroupId(v?.priceGroupId ?? "");
+    setSupplierId(v?.supplierId ?? "");
     setDescription(v?.description ?? "");
     setNotes(v?.notes ?? "");
     setIsComposite(v?.isComposite ?? false);
@@ -168,7 +181,7 @@ export function ProductFormDialog({
     setMargin(v ? storeToPct(v.marginPct) : 0);
     setRounding(v ? centsToPesos(v.rounding) : 0);
     setPrice(v ? centsToPesos(v.price) : 0);
-    setPriceManual(false);
+    setPriceManual(Boolean(v?.priceGroupId));
     setPhotoPreview(seed?.photoUrl ?? null);
     setPhotoFile(null);
     setCropFile(null);
@@ -197,22 +210,31 @@ export function ProductFormDialog({
     };
   }, [open, editing, defaults]);
 
-  // Costo del conjunto = suma de la receta
+  // Costo del conjunto = suma de la receta, salvo que lo defina un grupo.
   useEffect(() => {
-    if (!isComposite) return;
+    if (!isComposite || selectedGroup) return;
     setCost(centsToPesos(recipeCostCents));
-  }, [isComposite, recipeCostCents]);
+  }, [isComposite, recipeCostCents, selectedGroup]);
 
-  // Recalcula el precio salvo que el usuario lo haya fijado a mano
+  // El grupo fija costo, ganancia, redondeo y precio.
   useEffect(() => {
-    if (priceManual) return;
+    if (!selectedGroup) return;
+    setCost(centsToPesos(selectedGroup.cost));
+    setMargin(storeToPct(selectedGroup.marginPct));
+    setRounding(centsToPesos(selectedGroup.rounding));
+    setPrice(centsToPesos(selectedGroup.price));
+  }, [selectedGroup]);
+
+  // Sin grupo, el precio se recalcula salvo que esté fijado a mano.
+  useEffect(() => {
+    if (selectedGroup || priceManual) return;
     const computed = computePrice(
       pesosToCents(cost),
       pctToStore(margin),
       pesosToCents(rounding),
     );
     setPrice(centsToPesos(computed));
-  }, [cost, margin, rounding, priceManual]);
+  }, [cost, margin, rounding, priceManual, selectedGroup]);
 
   const realPct = realMarginPct(pesosToCents(cost), pesosToCents(price)) / 100;
 
@@ -415,6 +437,8 @@ export function ProductFormDialog({
       description: description.trim(),
       notes: notes.trim(),
       typeId,
+      priceGroupId,
+      supplierId,
       cost: pesosToCents(cost),
       marginPct: pctToStore(margin),
       price: pesosToCents(price),
@@ -632,6 +656,56 @@ export function ProductFormDialog({
                 ))}
               </select>
             </Field>
+            <Field
+              label="Grupo por precio"
+              hint={
+                selectedGroup
+                  ? "Costo, ganancia, redondeo y precio los define el grupo."
+                  : "Opcional. Sin grupo, el precio es propio del producto."
+              }
+              className="col-span-2"
+            >
+              <select
+                className={SELECT_CLASS}
+                value={priceGroupId}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setPriceGroupId(next);
+                  const group = priceGroups.find((g) => g.id === next);
+                  if (group) {
+                    setCost(centsToPesos(group.cost));
+                    setMargin(storeToPct(group.marginPct));
+                    setRounding(centsToPesos(group.rounding));
+                    setPrice(centsToPesos(group.price));
+                    setPriceManual(true);
+                  } else {
+                    // Conserva los últimos valores del grupo como propios.
+                    setPriceManual(true);
+                  }
+                }}
+              >
+                <option value="">— Sin grupo —</option>
+                {priceGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} · {centsToPesos(g.price).toFixed(2)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Proveedor" className="col-span-2">
+              <select
+                className={SELECT_CLASS}
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+              >
+                <option value="">— Sin proveedor —</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
             <div className="col-span-2 flex items-center justify-between rounded-lg border p-3">
               <div>
@@ -756,9 +830,11 @@ export function ProductFormDialog({
             <Field
               label="Costo ($)"
               hint={
-                isComposite
-                  ? "Calculado desde la receta"
-                  : `Costo de ${baseQuantity} ${unit}`
+                selectedGroup
+                  ? `Definido por el grupo ${selectedGroup.name}`
+                  : isComposite
+                    ? "Calculado desde la receta"
+                    : `Costo de ${baseQuantity} ${unit}`
               }
             >
               <Input
@@ -767,8 +843,8 @@ export function ProductFormDialog({
                 step="0.01"
                 value={cost}
                 onChange={(e) => setCost(Number(e.target.value))}
-                readOnly={isComposite}
-                disabled={isComposite}
+                readOnly={isComposite || selectedGroup !== null}
+                disabled={isComposite || selectedGroup !== null}
               />
             </Field>
             <Field label="% Ganancia">
@@ -778,6 +854,8 @@ export function ProductFormDialog({
                 step="0.01"
                 value={margin}
                 onChange={(e) => setMargin(Number(e.target.value))}
+                readOnly={selectedGroup !== null}
+                disabled={selectedGroup !== null}
               />
             </Field>
             <Field label="Redondeo ($)">
@@ -787,14 +865,18 @@ export function ProductFormDialog({
                 step="1"
                 value={rounding}
                 onChange={(e) => setRounding(Number(e.target.value))}
+                readOnly={selectedGroup !== null}
+                disabled={selectedGroup !== null}
               />
             </Field>
             <Field
               label="Precio de venta ($)"
               hint={
-                priceManual
-                  ? `Manual · % real ${realPct.toFixed(2)}%`
-                  : `Calculado · % real ${realPct.toFixed(2)}%`
+                selectedGroup
+                  ? `Definido por el grupo ${selectedGroup.name}`
+                  : priceManual
+                    ? `Manual · % real ${realPct.toFixed(2)}%`
+                    : `Calculado · % real ${realPct.toFixed(2)}%`
               }
             >
               <div className="flex items-center gap-1.5">
@@ -803,12 +885,14 @@ export function ProductFormDialog({
                   min={0}
                   step="0.01"
                   value={price}
+                  readOnly={selectedGroup !== null}
+                  disabled={selectedGroup !== null}
                   onChange={(e) => {
                     setPrice(Number(e.target.value));
                     setPriceManual(true);
                   }}
                 />
-                {priceManual && (
+                {priceManual && !selectedGroup && (
                   <Button
                     type="button"
                     variant="ghost"

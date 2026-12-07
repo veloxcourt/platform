@@ -7,6 +7,25 @@ export interface ProductType {
   active: boolean;
 }
 
+/// Costo, ganancia, redondeo y precio compartidos. Montos en centavos.
+/// marginPct en % ×100.
+export interface PriceGroup {
+  id: string;
+  name: string;
+  cost: number;
+  marginPct: number;
+  rounding: number;
+  price: number;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  notes: string | null;
+}
+
 export interface ProductComponentLine {
   componentId: string;
   quantity: number;
@@ -26,6 +45,10 @@ export interface ProductListItem {
   code: string | null;
   typeId: string | null;
   typeName: string | null;
+  priceGroupId: string | null;
+  priceGroupName: string | null;
+  supplierId: string | null;
+  supplierName: string | null;
   cost: number;
   marginPct: number;
   price: number;

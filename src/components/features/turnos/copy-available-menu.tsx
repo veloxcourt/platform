@@ -15,8 +15,10 @@ import type { AvailableCopyOption } from "./available-copy";
 
 export function CopyAvailableMenu({
   options,
+  compact = false,
 }: {
   options: AvailableCopyOption[];
+  compact?: boolean;
 }) {
   if (options.length === 0) return null;
 
@@ -40,10 +42,12 @@ export function CopyAvailableMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        aria-label="Copiar disponibles"
+        title={compact ? "Copiar disponibles" : undefined}
         className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
       >
         <Copy />
-        Copiar disponibles
+        {compact ? "Copiar" : "Copiar disponibles"}
         <ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-64">

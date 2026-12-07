@@ -42,7 +42,10 @@ model Club {
   fixedBookings        FixedBooking[]
   movements            AccountMovement[]
   productTypes         ProductType[]
+  priceGroups          PriceGroup[]
+  suppliers            Supplier[]
   products             Product[]
+  purchaseOrders       PurchaseOrder[]
   tournaments          Tournament[]
   ecoTorneoSimulations EcoTorneoSimulation[]
   calendarPlannerVenues      CalendarPlannerVenue[]
@@ -520,11 +523,53 @@ model ProductType {
   @@map("product_types")
 }
 
+/// Costo, ganancia, redondeo y precio de venta compartidos.
+/// Montos en centavos. marginPct en % ×100.
+model PriceGroup {
+  id        String   @id @default(cuid())
+  clubId    String
+  name      String
+  cost      Int      @default(0)
+  marginPct Int      @default(0)
+  rounding  Int      @default(0)
+  price     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  club     Club      @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([clubId, name])
+  @@index([clubId])
+  @@map("price_groups")
+}
+
+/// Proveedor del club. Los productos pueden apuntar a uno.
+model Supplier {
+  id        String   @id @default(cuid())
+  clubId    String
+  name      String
+  phone     String?
+  email     String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  club     Club      @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([clubId, name])
+  @@index([clubId])
+  @@map("suppliers")
+}
+
 /// Producto vendible. Montos en centavos (?100). marginPct tambi?n ?100.
 model Product {
   id          String   @id @default(cuid())
   clubId      String
   typeId      String?
+  priceGroupId String?
+  supplierId    String?
   name        String
   code        String?
   description String?
@@ -551,13 +596,18 @@ model Product {
 
   club          Club              @relation(fields: [clubId], references: [id], onDelete: Cascade)
   type          ProductType?      @relation(fields: [typeId], references: [id])
+  priceGroup    PriceGroup?       @relation(fields: [priceGroupId], references: [id], onDelete: Restrict)
+  supplier      Supplier?         @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   saleMovements AccountMovement[]
   components    ProductComponent[] @relation("ProductComponents")
   usedIn        ProductComponent[] @relation("ComponentOf")
+  orderItems    PurchaseOrderItem[]
 
   @@unique([clubId, code])
   @@index([clubId])
   @@index([clubId, sortOrder])
+  @@index([priceGroupId])
+  @@index([supplierId])
   @@map("products")
 }
 
@@ -575,6 +625,43 @@ model ProductComponent {
   @@index([parentId])
   @@index([componentId])
   @@map("product_components")
+}
+
+/// Pedido de mercadería del club. La fecha es el día del pedido, sin hora.
+model PurchaseOrder {
+  id        String   @id @default(cuid())
+  clubId    String
+  name      String
+  date      DateTime @db.Date
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  club  Club                @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  items PurchaseOrderItem[]
+
+  @@index([clubId])
+  @@index([clubId, date])
+  @@map("purchase_orders")
+}
+
+/// Línea de un pedido: producto del catálogo y cantidad en la unidad del producto.
+model PurchaseOrderItem {
+  id        String @id @default(cuid())
+  orderId   String
+  productId String
+  quantity  Float
+  sortOrder Int     @default(0)
+  /// Marcado al ir comprando ese ítem.
+  purchased Boolean @default(false)
+
+  purchaseOrder PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, productId])
+  @@index([orderId])
+  @@index([productId])
+  @@map("purchase_order_items")
 }
 
 enum MovementType {

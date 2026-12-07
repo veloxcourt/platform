@@ -159,7 +159,12 @@ export function WeeklySchedule({
           </div>
         </div>
 
-        <ViewSwitch current="semana" />
+        <div className="flex shrink-0 items-center gap-2">
+          <ViewSwitch current="semana" />
+          <div className="sm:hidden">
+            <CopyAvailableMenu options={copyOptions} compact />
+          </div>
+        </div>
       </div>
 
       {/* Filtros */}
@@ -185,7 +190,9 @@ export function WeeklySchedule({
               onCheckedChange={setAbbreviate}
             />
           </div>
-          <CopyAvailableMenu options={copyOptions} />
+          <div className="max-sm:hidden">
+            <CopyAvailableMenu options={copyOptions} />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm text-muted-foreground">Canchas:</span>

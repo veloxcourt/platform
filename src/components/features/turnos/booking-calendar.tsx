@@ -130,7 +130,12 @@ export function BookingCalendar({
           </div>
         </div>
 
-        <ViewSwitch current="dia" />
+        <div className="flex shrink-0 items-center gap-2">
+          <ViewSwitch current="dia" />
+          <div className="sm:hidden">
+            <CopyAvailableMenu options={copyOptions} compact />
+          </div>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 phone-landscape:hidden">
@@ -152,7 +157,9 @@ export function BookingCalendar({
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <CopyAvailableMenu options={copyOptions} />
+          <div className="max-sm:hidden">
+            <CopyAvailableMenu options={copyOptions} />
+          </div>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={onlyFixed}

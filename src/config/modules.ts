@@ -112,18 +112,20 @@ export const MODULE_LABELS: Record<ModuleKey, string> = {
   herramientas: "Herramientas",
 };
 
-/// Sub-pestañas del módulo Catálogo. Listado es la edición; Menú de precios es la consulta.
+/// Sub-pestañas del módulo Catálogo.
+/// Listado edita productos; Pedidos arma pedidos de mercadería; Menú de precios es la consulta.
 export const CATALOGO_TABS = [
   { slug: "listado", label: "Listado", privilege: "catalogo" },
+  { slug: "pedidos", label: "Pedidos", privilege: "catalogo" },
   { slug: "menu", label: "Menú de precios", privilege: "menu-precios" },
 ] as const;
 
 export type CatalogoTabSlug = (typeof CATALOGO_TABS)[number]["slug"];
 
 export function catalogoTabHref(clubSlug: string, slug: CatalogoTabSlug): string {
-  return slug === "listado"
-    ? `/${clubSlug}/catalogo`
-    : `/${clubSlug}/catalogo/menu`;
+  if (slug === "menu") return `/${clubSlug}/catalogo/menu`;
+  if (slug === "pedidos") return `/${clubSlug}/catalogo/pedidos`;
+  return `/${clubSlug}/catalogo`;
 }
 
 /** Primera sub-pestaña de Catálogo que el usuario puede abrir. */

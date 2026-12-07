@@ -3,11 +3,17 @@ import type {
   MutationResult,
 } from "../application/booking-repository";
 import type {
+  PriceGroup,
   ProductListItem,
   ProductType,
   SellableProduct,
+  Supplier,
 } from "@/modules/catalog/domain/types";
-import type { ProductValues } from "@/modules/catalog/domain/product-schema";
+import type {
+  PriceGroupValues,
+  ProductValues,
+  SupplierValues,
+} from "@/modules/catalog/domain/product-schema";
 import { totalRecipeCostCents } from "@/modules/catalog/domain/recipe-cost";
 import type {
   Booking,
@@ -59,6 +65,8 @@ interface ClubRecord {
   fixed: (FixedBookingTemplate & { active: boolean })[];
   movements: (AccountMovement & { userId: string })[];
   productTypes: ProductType[];
+  priceGroups: PriceGroup[];
+  suppliers: Supplier[];
   products: (ProductValues & {
     id: string;
     photoUrl: string | null;
@@ -132,6 +140,60 @@ function resolveMockRecipeCost(
   };
 }
 
+function resolveMockSale(
+  record: ClubRecord,
+  input: ProductValues,
+  cost: number,
+):
+  | {
+      ok: true;
+      cost: number;
+      marginPct: number;
+      rounding: number;
+      price: number;
+      priceGroupId: string;
+    }
+  | { ok: false; error: string } {
+  const groupId = input.priceGroupId?.trim() ?? "";
+  if (!groupId) {
+    return {
+      ok: true,
+      cost,
+      marginPct: input.marginPct,
+      rounding: input.rounding,
+      price: input.price,
+      priceGroupId: "",
+    };
+  }
+  const group = record.priceGroups.find((g) => g.id === groupId);
+  if (!group) return { ok: false, error: "El grupo de precio no existe" };
+  return {
+    ok: true,
+    cost: group.cost,
+    marginPct: group.marginPct,
+    rounding: group.rounding,
+    price: group.price,
+    priceGroupId: group.id,
+  };
+}
+
+function resolveMockSupplier(
+  record: ClubRecord,
+  input: ProductValues,
+):
+  | { ok: true; supplierId: string }
+  | { ok: false; error: string } {
+  const supplierId = input.supplierId?.trim() ?? "";
+  if (!supplierId) return { ok: true, supplierId: "" };
+  const supplier = record.suppliers.find((s) => s.id === supplierId);
+  if (!supplier) return { ok: false, error: "El proveedor no existe" };
+  return { ok: true, supplierId: supplier.id };
+}
+
+function sameSupplierName(a: string, b: string) {
+  return a.localeCompare(b, "es", { sensitivity: "accent" }) === 0;
+}
+
 const DEFAULT_SETTINGS: BookingSettings = {
   openTime: "08:00",
   closeTime: "23:00",
@@ -184,6 +246,8 @@ function getOrCreateRecord(slug: string): ClubRecord {
       fixed: [],
       movements: [],
       productTypes: [],
+      priceGroups: [],
+      suppliers: [],
       products: [],
     };
     store.set(slug, record);
@@ -725,10 +789,146 @@ export class MockBookingRepository implements BookingRepository {
     return { ok: true };
   }
 
+  async listPriceGroups(clubId: string): Promise<PriceGroup[]> {
+    return [...getOrCreateRecord(clubId).priceGroups].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }
+
+  async createPriceGroup(
+    clubId: string,
+    input: PriceGroupValues,
+  ): Promise<MutationResult> {
+    const record = getOrCreateRecord(clubId);
+    const name = input.name.trim();
+    if (
+      record.priceGroups.some(
+        (g) => g.name.localeCompare(name, "es", { sensitivity: "accent" }) === 0,
+      )
+    ) {
+      return { ok: false, error: "Ya existe un grupo con ese nombre" };
+    }
+    record.priceGroups.push({
+      id: `pg-${Date.now()}`,
+      name,
+      cost: input.cost,
+      marginPct: input.marginPct,
+      rounding: input.rounding,
+      price: input.price,
+    });
+    return { ok: true };
+  }
+
+  async updatePriceGroup(
+    clubId: string,
+    id: string,
+    input: PriceGroupValues,
+  ): Promise<MutationResult> {
+    const record = getOrCreateRecord(clubId);
+    const group = record.priceGroups.find((g) => g.id === id);
+    if (!group) return { ok: false, error: "Grupo no encontrado" };
+    const name = input.name.trim();
+    if (
+      record.priceGroups.some(
+        (g) =>
+          g.id !== id &&
+          g.name.localeCompare(name, "es", { sensitivity: "accent" }) === 0,
+      )
+    ) {
+      return { ok: false, error: "Ya existe un grupo con ese nombre" };
+    }
+    group.name = name;
+    group.cost = input.cost;
+    group.marginPct = input.marginPct;
+    group.rounding = input.rounding;
+    group.price = input.price;
+    for (const product of record.products) {
+      if (product.priceGroupId !== id) continue;
+      product.cost = input.cost;
+      product.marginPct = input.marginPct;
+      product.rounding = input.rounding;
+      product.price = input.price;
+    }
+    return { ok: true };
+  }
+
+  async deletePriceGroup(
+    clubId: string,
+    id: string,
+  ): Promise<MutationResult> {
+    const record = getOrCreateRecord(clubId);
+    if (record.products.some((p) => p.priceGroupId === id)) {
+      return { ok: false, error: "El grupo está en uso por productos" };
+    }
+    record.priceGroups = record.priceGroups.filter((g) => g.id !== id);
+    return { ok: true };
+  }
+
+  async listSuppliers(clubId: string): Promise<Supplier[]> {
+    return [...getOrCreateRecord(clubId).suppliers].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }
+
+  async createSupplier(
+    clubId: string,
+    input: SupplierValues,
+  ): Promise<MutationResult> {
+    const record = getOrCreateRecord(clubId);
+    const name = input.name.trim();
+    if (record.suppliers.some((s) => sameSupplierName(s.name, name))) {
+      return { ok: false, error: "Ya existe un proveedor con ese nombre" };
+    }
+    record.suppliers.push({
+      id: `sup-${Date.now()}`,
+      name,
+      phone: input.phone?.trim() || null,
+      email: input.email?.trim() || null,
+      notes: input.notes?.trim() || null,
+    });
+    return { ok: true };
+  }
+
+  async updateSupplier(
+    clubId: string,
+    id: string,
+    input: SupplierValues,
+  ): Promise<MutationResult> {
+    const record = getOrCreateRecord(clubId);
+    const supplier = record.suppliers.find((s) => s.id === id);
+    if (!supplier) return { ok: false, error: "Proveedor no encontrado" };
+    const name = input.name.trim();
+    if (
+      record.suppliers.some(
+        (s) => s.id !== id && sameSupplierName(s.name, name),
+      )
+    ) {
+      return { ok: false, error: "Ya existe un proveedor con ese nombre" };
+    }
+    supplier.name = name;
+    supplier.phone = input.phone?.trim() || null;
+    supplier.email = input.email?.trim() || null;
+    supplier.notes = input.notes?.trim() || null;
+    return { ok: true };
+  }
+
+  async deleteSupplier(clubId: string, id: string): Promise<MutationResult> {
+    const record = getOrCreateRecord(clubId);
+    if (record.products.some((p) => p.supplierId === id)) {
+      return { ok: false, error: "El proveedor está en uso por productos" };
+    }
+    record.suppliers = record.suppliers.filter((s) => s.id !== id);
+    return { ok: true };
+  }
+
   async listProducts(clubId: string): Promise<ProductListItem[]> {
     const record = getOrCreateRecord(clubId);
     const typeName = (id?: string) =>
       record.productTypes.find((t) => t.id === id)?.name ?? null;
+    const groupName = (id?: string) =>
+      record.priceGroups.find((g) => g.id === id)?.name ?? null;
+    const supplierName = (id?: string) =>
+      record.suppliers.find((s) => s.id === id)?.name ?? null;
     return record.products
       .map((p) => ({
         id: p.id,
@@ -736,6 +936,10 @@ export class MockBookingRepository implements BookingRepository {
         code: p.code || null,
         typeId: p.typeId || null,
         typeName: p.typeId ? typeName(p.typeId) : null,
+        priceGroupId: p.priceGroupId || null,
+        priceGroupName: p.priceGroupId ? groupName(p.priceGroupId) : null,
+        supplierId: p.supplierId || null,
+        supplierName: p.supplierId ? supplierName(p.supplierId) : null,
         cost: p.cost,
         marginPct: p.marginPct,
         price: p.price,
@@ -768,6 +972,8 @@ export class MockBookingRepository implements BookingRepository {
       description: p.description,
       notes: p.notes,
       typeId: p.typeId,
+      priceGroupId: p.priceGroupId ?? "",
+      supplierId: p.supplierId ?? "",
       cost: p.cost,
       marginPct: p.marginPct,
       price: p.price,
@@ -808,12 +1014,21 @@ export class MockBookingRepository implements BookingRepository {
     }
     const resolved = resolveMockRecipeCost(record, input);
     if (!resolved.ok) return { ok: false, error: resolved.error };
+    const sale = resolveMockSale(record, input, resolved.cost);
+    if (!sale.ok) return { ok: false, error: sale.error };
+    const supplier = resolveMockSupplier(record, input);
+    if (!supplier.ok) return { ok: false, error: supplier.error };
     const id = `prod-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const sortOrder =
       record.products.reduce((max, p) => Math.max(max, p.sortOrder), -1) + 1;
     record.products.push({
       ...input,
-      cost: resolved.cost,
+      cost: sale.cost,
+      price: sale.price,
+      marginPct: sale.marginPct,
+      rounding: sale.rounding,
+      priceGroupId: sale.priceGroupId,
+      supplierId: supplier.supplierId,
       components: resolved.components,
       baseQuantity: input.isComposite ? 1 : input.baseQuantity,
       unit: input.isComposite ? "u" : input.unit,
@@ -842,9 +1057,18 @@ export class MockBookingRepository implements BookingRepository {
     }
     const resolved = resolveMockRecipeCost(record, input, id);
     if (!resolved.ok) return { ok: false, error: resolved.error };
+    const sale = resolveMockSale(record, input, resolved.cost);
+    if (!sale.ok) return { ok: false, error: sale.error };
+    const supplier = resolveMockSupplier(record, input);
+    if (!supplier.ok) return { ok: false, error: supplier.error };
     Object.assign(p, {
       ...input,
-      cost: resolved.cost,
+      cost: sale.cost,
+      price: sale.price,
+      marginPct: sale.marginPct,
+      rounding: sale.rounding,
+      priceGroupId: sale.priceGroupId,
+      supplierId: supplier.supplierId,
       components: resolved.components,
       baseQuantity: input.isComposite ? 1 : input.baseQuantity,
       unit: input.isComposite ? "u" : input.unit,

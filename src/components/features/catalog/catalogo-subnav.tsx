@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { List, ListOrdered } from "lucide-react";
+import { ClipboardList, List, ListOrdered } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import {
@@ -14,6 +14,7 @@ import { StableTabButton } from "@/components/ui/stable-tab-button";
 
 const TAB_ICONS: Record<CatalogoTabSlug, LucideIcon> = {
   listado: List,
+  pedidos: ClipboardList,
   menu: ListOrdered,
 };
 

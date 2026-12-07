@@ -3,7 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 
 // Incrementar cuando cambie prisma/schema.prisma (invalida cliente cacheado en dev).
-const PRISMA_SCHEMA_REVISION = 63;
+const PRISMA_SCHEMA_REVISION = 68;
 
 /**
  * Con 1 conexión, los `Promise.all` y los requests concurrentes de una
@@ -88,6 +88,13 @@ function schemaFingerprint(): string {
     "instagram" in Prisma.UserScalarFieldEnum ? "1" : "0",
     "nickname" in Prisma.UserScalarFieldEnum ? "1" : "0",
     "showInClientMenu" in Prisma.ProductScalarFieldEnum ? "1" : "0",
+    "priceGroupId" in Prisma.ProductScalarFieldEnum ? "1" : "0",
+    "priceGroup" in Prisma.ModelName ? "1" : "0",
+    "marginPct" in Prisma.PriceGroupScalarFieldEnum ? "1" : "0",
+    "supplierId" in Prisma.ProductScalarFieldEnum ? "1" : "0",
+    "supplier" in Prisma.ModelName ? "1" : "0",
+    "purchaseOrder" in Prisma.ModelName ? "1" : "0",
+    "purchased" in Prisma.PurchaseOrderItemScalarFieldEnum ? "1" : "0",
     "catalogCityId" in Prisma.UserScalarFieldEnum ? "1" : "0",
     "type" in Prisma.FixedBookingScalarFieldEnum ? "1" : "0",
     "CLASE_FIJO" in $Enums.BookingType ? "1" : "0",
@@ -128,6 +135,15 @@ function clientHasCurrentDelegates(client: PrismaClient): boolean {
       "function" &&
     "province" in client &&
     typeof (client as { province?: { findMany?: unknown } }).province
+      ?.findMany === "function" &&
+    "priceGroup" in client &&
+    typeof (client as { priceGroup?: { findMany?: unknown } }).priceGroup
+      ?.findMany === "function" &&
+    "supplier" in client &&
+    typeof (client as { supplier?: { findMany?: unknown } }).supplier
+      ?.findMany === "function" &&
+    "purchaseOrder" in client &&
+    typeof (client as { purchaseOrder?: { findMany?: unknown } }).purchaseOrder
       ?.findMany === "function"
   );
 }
@@ -454,6 +470,112 @@ export async function applyRuntimeSchema() {
     `CREATE UNIQUE INDEX IF NOT EXISTS "fixed_booking_players_fixedBookingId_position_key" ON "fixed_booking_players"("fixedBookingId", "position")`,
     `CREATE INDEX IF NOT EXISTS "fixed_booking_players_userId_idx" ON "fixed_booking_players"("userId")`,
     `CREATE INDEX IF NOT EXISTS "bookings_clubId_date_idx" ON "bookings"("clubId", "date")`,
+    `CREATE TABLE IF NOT EXISTS "price_groups" (
+      "id" TEXT NOT NULL,
+      "clubId" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "price" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "price_groups_pkey" PRIMARY KEY ("id")
+    )`,
+    `DO $$ BEGIN
+      ALTER TABLE "price_groups"
+        ADD CONSTRAINT "price_groups_clubId_fkey"
+        FOREIGN KEY ("clubId") REFERENCES "clubs"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "price_groups_clubId_name_key" ON "price_groups"("clubId", "name")`,
+    `CREATE INDEX IF NOT EXISTS "price_groups_clubId_idx" ON "price_groups"("clubId")`,
+    `ALTER TABLE "price_groups" ADD COLUMN IF NOT EXISTS "cost" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "price_groups" ADD COLUMN IF NOT EXISTS "marginPct" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "price_groups" ADD COLUMN IF NOT EXISTS "rounding" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "priceGroupId" TEXT`,
+    `DO $$ BEGIN
+      ALTER TABLE "products"
+        ADD CONSTRAINT "products_priceGroupId_fkey"
+        FOREIGN KEY ("priceGroupId") REFERENCES "price_groups"("id")
+        ON DELETE RESTRICT ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `CREATE INDEX IF NOT EXISTS "products_priceGroupId_idx" ON "products"("priceGroupId")`,
+    `CREATE TABLE IF NOT EXISTS "suppliers" (
+      "id" TEXT NOT NULL,
+      "clubId" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "phone" TEXT,
+      "email" TEXT,
+      "notes" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "suppliers_pkey" PRIMARY KEY ("id")
+    )`,
+    `DO $$ BEGIN
+      ALTER TABLE "suppliers"
+        ADD CONSTRAINT "suppliers_clubId_fkey"
+        FOREIGN KEY ("clubId") REFERENCES "clubs"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "suppliers_clubId_name_key" ON "suppliers"("clubId", "name")`,
+    `CREATE INDEX IF NOT EXISTS "suppliers_clubId_idx" ON "suppliers"("clubId")`,
+    `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "supplierId" TEXT`,
+    `DO $$ BEGIN
+      ALTER TABLE "products"
+        ADD CONSTRAINT "products_supplierId_fkey"
+        FOREIGN KEY ("supplierId") REFERENCES "suppliers"("id")
+        ON DELETE RESTRICT ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `CREATE INDEX IF NOT EXISTS "products_supplierId_idx" ON "products"("supplierId")`,
+    // Pedidos de mercadería del catálogo.
+    `CREATE TABLE IF NOT EXISTS "purchase_orders" (
+      "id" TEXT NOT NULL,
+      "clubId" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "date" DATE NOT NULL,
+      "notes" TEXT NOT NULL DEFAULT '',
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "purchase_orders_pkey" PRIMARY KEY ("id")
+    )`,
+    `DO $$ BEGIN
+      ALTER TABLE "purchase_orders"
+        ADD CONSTRAINT "purchase_orders_clubId_fkey"
+        FOREIGN KEY ("clubId") REFERENCES "clubs"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `CREATE INDEX IF NOT EXISTS "purchase_orders_clubId_idx" ON "purchase_orders"("clubId")`,
+    `CREATE INDEX IF NOT EXISTS "purchase_orders_clubId_date_idx" ON "purchase_orders"("clubId", "date")`,
+    `CREATE TABLE IF NOT EXISTS "purchase_order_items" (
+      "id" TEXT NOT NULL,
+      "orderId" TEXT NOT NULL,
+      "productId" TEXT NOT NULL,
+      "quantity" DOUBLE PRECISION NOT NULL,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "purchased" BOOLEAN NOT NULL DEFAULT false,
+      CONSTRAINT "purchase_order_items_pkey" PRIMARY KEY ("id")
+    )`,
+    `ALTER TABLE "purchase_order_items" ADD COLUMN IF NOT EXISTS "purchased" BOOLEAN NOT NULL DEFAULT false`,
+    `DO $$ BEGIN
+      ALTER TABLE "purchase_order_items"
+        ADD CONSTRAINT "purchase_order_items_orderId_fkey"
+        FOREIGN KEY ("orderId") REFERENCES "purchase_orders"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `DO $$ BEGIN
+      ALTER TABLE "purchase_order_items"
+        ADD CONSTRAINT "purchase_order_items_productId_fkey"
+        FOREIGN KEY ("productId") REFERENCES "products"("id")
+        ON DELETE RESTRICT ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "purchase_order_items_orderId_productId_key" ON "purchase_order_items"("orderId", "productId")`,
+    `CREATE INDEX IF NOT EXISTS "purchase_order_items_orderId_idx" ON "purchase_order_items"("orderId")`,
+    `CREATE INDEX IF NOT EXISTS "purchase_order_items_productId_idx" ON "purchase_order_items"("productId")`,
   ];
 
   const pool = new Pool({

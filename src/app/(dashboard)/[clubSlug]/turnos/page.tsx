@@ -77,7 +77,7 @@ export default async function TurnosPage({
       <div className="flex shrink-0 items-start justify-between gap-4 phone-landscape:hidden">
         <div>
           <h1 className="text-xl font-semibold">Gestión de Turnos</h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="hidden text-sm text-muted-foreground sm:block">
             {clubName} ·{" "}
             {isWeek ? "Ocupación semanal" : "Calendario diario de reservas"}
           </p>

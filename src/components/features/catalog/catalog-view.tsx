@@ -3,7 +3,9 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useTransition,
   type CSSProperties,
@@ -16,6 +18,7 @@ import {
   Package,
   Pencil,
   Copy,
+  RotateCcw,
   Trash2,
   X,
   GripVertical,
@@ -33,39 +36,62 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { formatMoney, storeToPct } from "@/lib/money";
+import {
+  centsToPesos,
+  formatMoney,
+  pctToStore,
+  pesosToCents,
+  storeToPct,
+} from "@/lib/money";
+import { computePrice } from "@/modules/catalog/domain/pricing";
 import { normalizeText } from "@/components/features/turnos/player-combobox";
 import type {
+  PriceGroup,
   ProductListItem,
   ProductType,
+  Supplier,
 } from "@/modules/catalog/domain/types";
 import type { ProductValues } from "@/modules/catalog/domain/product-schema";
 import { ProductFormDialog } from "./product-form-dialog";
 import {
+  createPriceGroupAction,
   createProductTypeAction,
+  createSupplierAction,
+  deletePriceGroupAction,
   deleteProductTypeAction,
+  deleteSupplierAction,
   getProductAction,
   reorderProductsAction,
   setProductActiveAction,
   setProductShowInClientMenuAction,
   setProductShowInPriceMenuAction,
+  updatePriceGroupAction,
   updateProductTypeAction,
+  updateSupplierAction,
 } from "@/app/(dashboard)/[clubSlug]/catalogo/actions";
 
 const STICKY_GRIP =
   "sticky left-0 z-10 w-8 min-w-8 bg-background px-0.5 py-2 align-middle";
-const STICKY_GRIP_HEAD =
-  "sticky left-0 z-20 w-8 min-w-8 bg-muted/50 px-0.5 py-2";
+const HEAD_BG =
+  "sticky top-0 z-30 bg-[color-mix(in_oklch,var(--muted)_50%,var(--card))] after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border";
+const STICKY_GRIP_HEAD = `${HEAD_BG} left-0 w-8 min-w-8 px-0.5 py-2`;
 const STICKY_PHOTO =
   "sticky left-8 z-10 w-14 min-w-14 bg-background py-2 pl-2 align-top";
-const STICKY_PHOTO_HEAD =
-  "sticky left-8 z-20 w-14 min-w-14 bg-muted/50 px-2 py-2";
+const STICKY_PHOTO_HEAD = `${HEAD_BG} left-8 w-14 min-w-14 px-2 py-2`;
 const STICKY_NAME =
   "sticky left-[5.5rem] z-10 bg-background px-2 py-2 align-top shadow-[4px_0_6px_-2px_rgba(0,0,0,0.06)]";
-const STICKY_NAME_HEAD =
-  "sticky left-[5.5rem] z-20 bg-muted/50 px-2 py-2 font-medium shadow-[4px_0_6px_-2px_rgba(0,0,0,0.06)]";
+const STICKY_NAME_HEAD = `${HEAD_BG} left-[5.5rem] px-2 py-2 font-medium shadow-[4px_0_6px_-2px_rgba(0,0,0,0.06)]`;
 
-type ColKey = "name" | "code" | "type" | "cost" | "price" | "pct" | "stock";
+type ColKey =
+  | "name"
+  | "code"
+  | "type"
+  | "group"
+  | "supplier"
+  | "cost"
+  | "price"
+  | "pct"
+  | "stock";
 
 const COL_WIDTHS_KEY = "catalog-product-col-widths";
 
@@ -73,6 +99,8 @@ const DEFAULT_COL_WIDTHS: Record<ColKey, number> = {
   name: 200,
   code: 110,
   type: 140,
+  group: 140,
+  supplier: 160,
   cost: 100,
   price: 100,
   pct: 56,
@@ -83,6 +111,8 @@ const MIN_COL_WIDTHS: Record<ColKey, number> = {
   name: 100,
   code: 64,
   type: 80,
+  group: 80,
+  supplier: 80,
   cost: 72,
   price: 72,
   pct: 40,
@@ -164,7 +194,8 @@ function ResizableTh({
   return (
     <th
       className={cn(
-        "relative select-none px-3 py-2 font-medium",
+        HEAD_BG,
+        "select-none px-3 py-2 font-medium",
         align === "right" && "text-right",
         align === "center" && "text-center",
         className,
@@ -184,18 +215,58 @@ function ResizableTh({
   );
 }
 
+/** Keeps the grid's horizontal bar on screen while scrolling rows. */
+function useGridScrollport() {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const parent = el?.parentElement;
+    const scrollParent = el?.closest("main");
+    if (!el || !parent || !(scrollParent instanceof HTMLElement)) return;
+
+    const apply = () => {
+      const parentRect = scrollParent.getBoundingClientRect();
+      const top =
+        el.getBoundingClientRect().top -
+        parentRect.top +
+        scrollParent.scrollTop;
+      const available = scrollParent.clientHeight - top - 20;
+      const next = `${Math.max(240, Math.floor(available))}px`;
+      if (el.style.maxHeight !== next) el.style.maxHeight = next;
+    };
+
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(parent);
+    ro.observe(scrollParent);
+    window.addEventListener("resize", apply);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", apply);
+    };
+  }, []);
+
+  return ref;
+}
+
 export function CatalogView({
   clubSlug,
   currency,
   products,
   types,
+  priceGroups,
+  suppliers,
 }: {
   clubSlug: string;
   currency: string;
   products: ProductListItem[];
   types: ProductType[];
+  priceGroups: PriceGroup[];
+  suppliers: Supplier[];
 }) {
   const router = useRouter();
+  const gridRef = useGridScrollport();
   const [query, setQuery] = useState("");
   /** Filtro por tipo de venta: all | simple | composite */
   const [saleKind, setSaleKind] = useState<"all" | "simple" | "composite">(
@@ -259,7 +330,9 @@ export function CatalogView({
       if (!q) return true;
       return (
         normalizeText(p.name).includes(q) ||
-        normalizeText(p.code ?? "").includes(q)
+        normalizeText(p.code ?? "").includes(q) ||
+        normalizeText(p.priceGroupName ?? "").includes(q) ||
+        normalizeText(p.supplierName ?? "").includes(q)
       );
     });
   }, [ordered, query, saleKind, typeFilter]);
@@ -442,9 +515,12 @@ export function CatalogView({
             </p>
           )}
 
-          <div className="overflow-x-auto rounded-lg border">
+          <div
+            ref={gridRef}
+            className="overflow-auto rounded-lg border"
+          >
             <table className="w-max min-w-full border-collapse text-sm">
-              <thead className="border-b bg-muted/50 text-left text-xs text-muted-foreground">
+              <thead className="text-left text-xs text-muted-foreground">
                 <tr>
                   <th className={STICKY_GRIP_HEAD} aria-label="Reordenar" />
                   <th className={STICKY_PHOTO_HEAD} />
@@ -469,6 +545,20 @@ export function CatalogView({
                     onResize={resizeCol}
                   >
                     Tipo
+                  </ResizableTh>
+                  <ResizableTh
+                    col="group"
+                    width={colWidths.group}
+                    onResize={resizeCol}
+                  >
+                    Grupo
+                  </ResizableTh>
+                  <ResizableTh
+                    col="supplier"
+                    width={colWidths.supplier}
+                    onResize={resizeCol}
+                  >
+                    Proveedor
                   </ResizableTh>
                   <ResizableTh
                     col="cost"
@@ -503,25 +593,25 @@ export function CatalogView({
                     Stock
                   </ResizableTh>
                   <th
-                    className="px-3 py-2 text-center font-medium"
+                    className={cn(HEAD_BG, "px-3 py-2 text-center font-medium")}
                     title="Publicar en menú de precios"
                   >
                     Menú
                   </th>
                   <th
-                    className="px-3 py-2 text-center font-medium"
+                    className={cn(HEAD_BG, "px-3 py-2 text-center font-medium")}
                     title="Publicar en el menú que ve el cliente al escanear el QR"
                   >
                     Cliente
                   </th>
-                  <th className="px-3 py-2" />
+                  <th className={cn(HEAD_BG, "px-3 py-2")} />
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={12}
+                      colSpan={14}
                       className="px-3 py-6 text-center text-muted-foreground"
                     >
                       Sin productos.
@@ -617,6 +707,20 @@ export function CatalogView({
                           {p.typeName || "—"}
                         </td>
                         <td
+                          className="break-words px-3 py-2 text-muted-foreground"
+                          style={colStyle(colWidths.group)}
+                          title={p.priceGroupName || undefined}
+                        >
+                          {p.priceGroupName || "—"}
+                        </td>
+                        <td
+                          className="break-words px-3 py-2 text-muted-foreground"
+                          style={colStyle(colWidths.supplier)}
+                          title={p.supplierName || undefined}
+                        >
+                          {p.supplierName || "—"}
+                        </td>
+                        <td
                           className="px-3 py-2 text-right tabular-nums"
                           style={colStyle(colWidths.cost)}
                         >
@@ -698,11 +802,21 @@ export function CatalogView({
         </CardContent>
       </Card>
 
+      <PriceGroupsManager
+        clubSlug={clubSlug}
+        currency={currency}
+        groups={priceGroups}
+      />
+
+      <SuppliersManager clubSlug={clubSlug} suppliers={suppliers} />
+
       <TypesManager clubSlug={clubSlug} types={types} />
 
       <ProductFormDialog
         clubSlug={clubSlug}
         types={types}
+        priceGroups={priceGroups}
+        suppliers={suppliers}
         products={ordered}
         open={newOpen}
         defaults={cloneDefaults}
@@ -715,12 +829,611 @@ export function CatalogView({
       <ProductFormDialog
         clubSlug={clubSlug}
         types={types}
+        priceGroups={priceGroups}
+        suppliers={suppliers}
         products={ordered}
         editing={editing}
         open={editing !== null}
         onOpenChange={(o) => !o && setEditing(null)}
         onDone={() => setEditing(null)}
       />
+    </div>
+  );
+}
+
+type GroupDraft = {
+  name: string;
+  cost: number;
+  margin: number;
+  rounding: number;
+  price: number;
+};
+
+function quotedGroupPrice(cost: number, margin: number, rounding: number) {
+  return centsToPesos(
+    computePrice(
+      pesosToCents(cost),
+      pctToStore(margin),
+      pesosToCents(rounding),
+    ),
+  );
+}
+
+function PriceGroupsManager({
+  clubSlug,
+  currency,
+  groups,
+}: {
+  clubSlug: string;
+  currency: string;
+  groups: PriceGroup[];
+}) {
+  const [draft, setDraft] = useState<GroupDraft>({
+    name: "",
+    cost: 0,
+    margin: 0,
+    rounding: 0,
+    price: 0,
+  });
+  const [priceManual, setPriceManual] = useState(false);
+  const [isPending, startTransition] = useTransition();
+
+  function patch(
+    partial: Partial<GroupDraft>,
+    options?: { editPrice?: boolean },
+  ) {
+    setDraft((prev) => {
+      const next = { ...prev, ...partial };
+      if (options?.editPrice) return next;
+      if (priceManual) return next;
+      return {
+        ...next,
+        price: quotedGroupPrice(next.cost, next.margin, next.rounding),
+      };
+    });
+    if (options?.editPrice) setPriceManual(true);
+  }
+
+  function add() {
+    const name = draft.name.trim();
+    if (!name) return;
+    startTransition(async () => {
+      const r = await createPriceGroupAction(clubSlug, {
+        name,
+        cost: pesosToCents(draft.cost),
+        marginPct: pctToStore(draft.margin),
+        rounding: pesosToCents(draft.rounding),
+        price: pesosToCents(draft.price),
+      });
+      if (r.ok) {
+        setDraft({ name: "", cost: 0, margin: 0, rounding: 0, price: 0 });
+        setPriceManual(false);
+      } else toast.error("Error", { description: r.error });
+    });
+  }
+
+  function save(id: string, next: GroupDraft) {
+    startTransition(async () => {
+      const r = await updatePriceGroupAction(clubSlug, id, {
+        name: next.name.trim(),
+        cost: pesosToCents(next.cost),
+        marginPct: pctToStore(next.margin),
+        rounding: pesosToCents(next.rounding),
+        price: pesosToCents(next.price),
+      });
+      if (!r.ok) toast.error("Error", { description: r.error });
+    });
+  }
+
+  function remove(id: string) {
+    startTransition(async () => {
+      const r = await deletePriceGroupAction(clubSlug, id);
+      if (!r.ok) toast.error("No se pudo eliminar", { description: r.error });
+    });
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Grupos por precio</CardTitle>
+        <CardDescription>
+          Cada grupo define costo, ganancia, redondeo y precio de venta. Los
+          productos del grupo usan esos cuatro valores. Al cambiar el grupo, se
+          actualizan todos.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
+          {groups.length === 0 && (
+            <p className="text-sm text-muted-foreground">Sin grupos.</p>
+          )}
+          {groups.map((g) => (
+            <PriceGroupRow
+              key={g.id}
+              currency={currency}
+              group={g}
+              disabled={isPending}
+              onSave={(next) => save(g.id, next)}
+              onRemove={() => remove(g.id)}
+            />
+          ))}
+        </div>
+        <div className="flex flex-col gap-3 rounded-lg border p-3">
+          <Input
+            className="max-w-xs"
+            placeholder="Nuevo grupo (ej. Latas)"
+            value={draft.name}
+            onChange={(e) => patch({ name: e.target.value })}
+          />
+          <GroupPriceFields
+            cost={draft.cost}
+            margin={draft.margin}
+            rounding={draft.rounding}
+            price={draft.price}
+            priceManual={priceManual}
+            onCost={(cost) => patch({ cost })}
+            onMargin={(margin) => patch({ margin })}
+            onRounding={(rounding) => patch({ rounding })}
+            onPrice={(price) => patch({ price }, { editPrice: true })}
+            onResetPrice={() => {
+              setPriceManual(false);
+              setDraft((prev) => ({
+                ...prev,
+                price: quotedGroupPrice(prev.cost, prev.margin, prev.rounding),
+              }));
+            }}
+          />
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={add}
+              disabled={isPending || !draft.name.trim()}
+            >
+              <Plus className="size-4" /> Agregar
+            </Button>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function GroupPriceFields({
+  cost,
+  margin,
+  rounding,
+  price,
+  priceManual,
+  onCost,
+  onMargin,
+  onRounding,
+  onPrice,
+  onResetPrice,
+}: {
+  cost: number;
+  margin: number;
+  rounding: number;
+  price: number;
+  priceManual: boolean;
+  onCost: (value: number) => void;
+  onMargin: (value: number) => void;
+  onRounding: (value: number) => void;
+  onPrice: (value: number) => void;
+  onResetPrice: () => void;
+}) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        Costo ($)
+        <Input
+          type="number"
+          min={0}
+          step="0.01"
+          value={cost}
+          onChange={(e) => onCost(Number(e.target.value))}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        % Ganancia
+        <Input
+          type="number"
+          min={0}
+          step="0.01"
+          value={margin}
+          onChange={(e) => onMargin(Number(e.target.value))}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        Redondeo ($)
+        <Input
+          type="number"
+          min={0}
+          step="1"
+          value={rounding}
+          onChange={(e) => onRounding(Number(e.target.value))}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        Precio de venta ($)
+        <div className="flex items-center gap-1.5">
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={price}
+            onChange={(e) => onPrice(Number(e.target.value))}
+          />
+          {priceManual && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              title="Volver a calcular automáticamente"
+              onClick={onResetPrice}
+            >
+              <RotateCcw className="size-4" />
+            </Button>
+          )}
+        </div>
+      </label>
+    </div>
+  );
+}
+
+function PriceGroupRow({
+  currency,
+  group,
+  disabled,
+  onSave,
+  onRemove,
+}: {
+  currency: string;
+  group: PriceGroup;
+  disabled: boolean;
+  onSave: (draft: GroupDraft) => void;
+  onRemove: () => void;
+}) {
+  const initial: GroupDraft = {
+    name: group.name,
+    cost: centsToPesos(group.cost),
+    margin: storeToPct(group.marginPct),
+    rounding: centsToPesos(group.rounding),
+    price: centsToPesos(group.price),
+  };
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(initial);
+  const [priceManual, setPriceManual] = useState(
+    Math.abs(initial.price - quotedGroupPrice(initial.cost, initial.margin, initial.rounding)) > 0.001,
+  );
+
+  function patch(
+    partial: Partial<GroupDraft>,
+    options?: { editPrice?: boolean },
+  ) {
+    setDraft((prev) => {
+      const next = { ...prev, ...partial };
+      if (options?.editPrice) return next;
+      if (priceManual) return next;
+      return {
+        ...next,
+        price: quotedGroupPrice(next.cost, next.margin, next.rounding),
+      };
+    });
+    if (options?.editPrice) setPriceManual(true);
+  }
+
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-3 rounded-lg border p-3">
+        <Input
+          className="max-w-xs"
+          value={draft.name}
+          onChange={(e) => patch({ name: e.target.value })}
+          autoFocus
+        />
+        <GroupPriceFields
+          cost={draft.cost}
+          margin={draft.margin}
+          rounding={draft.rounding}
+          price={draft.price}
+          priceManual={priceManual}
+          onCost={(cost) => patch({ cost })}
+          onMargin={(margin) => patch({ margin })}
+          onRounding={(rounding) => patch({ rounding })}
+          onPrice={(price) => patch({ price }, { editPrice: true })}
+          onResetPrice={() => {
+            setPriceManual(false);
+            setDraft((prev) => ({
+              ...prev,
+              price: quotedGroupPrice(prev.cost, prev.margin, prev.rounding),
+            }));
+          }}
+        />
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            disabled={disabled || !draft.name.trim()}
+            onClick={() => {
+              onSave(draft);
+              setEditing(false);
+            }}
+          >
+            Guardar
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => {
+              setDraft(initial);
+              setEditing(false);
+            }}
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">{group.name}</p>
+        <p className="text-xs text-muted-foreground">
+          Costo {formatMoney(group.cost, currency)} · Ganancia{" "}
+          {storeToPct(group.marginPct)}% · Redondeo{" "}
+          {formatMoney(group.rounding, currency)} · Precio{" "}
+          {formatMoney(group.price, currency)}
+        </p>
+      </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        onClick={() => {
+          setDraft(initial);
+          setPriceManual(
+            Math.abs(
+              initial.price -
+                quotedGroupPrice(initial.cost, initial.margin, initial.rounding),
+            ) > 0.001,
+          );
+          setEditing(true);
+        }}
+        aria-label="Editar grupo"
+      >
+        <Pencil className="size-4" />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={disabled}
+        onClick={onRemove}
+        aria-label="Eliminar grupo"
+      >
+        <Trash2 className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
+type SupplierDraft = {
+  name: string;
+  phone: string;
+  email: string;
+  notes: string;
+};
+
+function SuppliersManager({
+  clubSlug,
+  suppliers,
+}: {
+  clubSlug: string;
+  suppliers: Supplier[];
+}) {
+  const [draft, setDraft] = useState<SupplierDraft>({
+    name: "",
+    phone: "",
+    email: "",
+    notes: "",
+  });
+  const [isPending, startTransition] = useTransition();
+
+  function add() {
+    if (!draft.name.trim()) return;
+    startTransition(async () => {
+      const r = await createSupplierAction(clubSlug, draft);
+      if (r.ok) setDraft({ name: "", phone: "", email: "", notes: "" });
+      else toast.error("Error", { description: r.error });
+    });
+  }
+
+  function save(id: string, next: SupplierDraft) {
+    startTransition(async () => {
+      const r = await updateSupplierAction(clubSlug, id, next);
+      if (!r.ok) toast.error("Error", { description: r.error });
+    });
+  }
+
+  function remove(id: string) {
+    startTransition(async () => {
+      const r = await deleteSupplierAction(clubSlug, id);
+      if (!r.ok) toast.error("No se pudo eliminar", { description: r.error });
+    });
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Proveedores</CardTitle>
+        <CardDescription>
+          Cada producto puede tener un proveedor. Sirve para agrupar después
+          los pedidos. No se puede eliminar un proveedor que está en uso.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
+          {suppliers.length === 0 && (
+            <p className="text-sm text-muted-foreground">Sin proveedores.</p>
+          )}
+          {suppliers.map((s) => (
+            <SupplierRow
+              key={s.id}
+              supplier={s}
+              disabled={isPending}
+              onSave={(next) => save(s.id, next)}
+              onRemove={() => remove(s.id)}
+            />
+          ))}
+        </div>
+        <SupplierFields
+          draft={draft}
+          onChange={setDraft}
+          onSubmit={add}
+          submitLabel="Agregar"
+          disabled={isPending}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+function SupplierFields({
+  draft,
+  onChange,
+  onSubmit,
+  onCancel,
+  submitLabel,
+  disabled,
+}: {
+  draft: SupplierDraft;
+  onChange: (draft: SupplierDraft) => void;
+  onSubmit: () => void;
+  onCancel?: () => void;
+  submitLabel: string;
+  disabled: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border p-3">
+      <div className="grid gap-2 sm:grid-cols-3">
+        <Input
+          placeholder="Nombre"
+          aria-label="Nombre del proveedor"
+          value={draft.name}
+          onChange={(e) => onChange({ ...draft, name: e.target.value })}
+        />
+        <Input
+          placeholder="Teléfono"
+          aria-label="Teléfono del proveedor"
+          value={draft.phone}
+          onChange={(e) => onChange({ ...draft, phone: e.target.value })}
+        />
+        <Input
+          type="email"
+          placeholder="Email"
+          aria-label="Email del proveedor"
+          value={draft.email}
+          onChange={(e) => onChange({ ...draft, email: e.target.value })}
+        />
+      </div>
+      <Input
+        placeholder="Nota"
+        aria-label="Nota del proveedor"
+        value={draft.notes}
+        onChange={(e) => onChange({ ...draft, notes: e.target.value })}
+      />
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onSubmit}
+          disabled={disabled || !draft.name.trim()}
+        >
+          {submitLabel === "Agregar" && <Plus className="size-4" />}
+          {submitLabel}
+        </Button>
+        {onCancel && (
+          <Button type="button" size="icon-sm" variant="ghost" onClick={onCancel}>
+            <X className="size-4" />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SupplierRow({
+  supplier,
+  disabled,
+  onSave,
+  onRemove,
+}: {
+  supplier: Supplier;
+  disabled: boolean;
+  onSave: (draft: SupplierDraft) => void;
+  onRemove: () => void;
+}) {
+  const initial: SupplierDraft = {
+    name: supplier.name,
+    phone: supplier.phone ?? "",
+    email: supplier.email ?? "",
+    notes: supplier.notes ?? "",
+  };
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(initial);
+  const detail = [supplier.phone, supplier.email, supplier.notes]
+    .filter(Boolean)
+    .join(" · ");
+
+  if (editing) {
+    return (
+      <SupplierFields
+        draft={draft}
+        onChange={setDraft}
+        onSubmit={() => {
+          onSave(draft);
+          setEditing(false);
+        }}
+        onCancel={() => {
+          setDraft(initial);
+          setEditing(false);
+        }}
+        submitLabel="Guardar"
+        disabled={disabled}
+      />
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">{supplier.name}</p>
+        {detail && (
+          <p className="truncate text-xs text-muted-foreground">{detail}</p>
+        )}
+      </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        onClick={() => {
+          setDraft(initial);
+          setEditing(true);
+        }}
+        aria-label="Editar proveedor"
+      >
+        <Pencil className="size-4" />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={disabled}
+        onClick={onRemove}
+        aria-label="Eliminar proveedor"
+      >
+        <Trash2 className="size-4" />
+      </Button>
     </div>
   );
 }

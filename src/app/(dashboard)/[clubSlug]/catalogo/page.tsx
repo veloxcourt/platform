@@ -25,9 +25,11 @@ export default async function CatalogoPage({
   const club = await repo.getClubBySlug(clubSlug);
   if (!club) notFound();
 
-  const [products, types] = await Promise.all([
+  const [products, types, priceGroups, suppliers] = await Promise.all([
     repo.listProducts(club.id),
     repo.listProductTypes(club.id),
+    repo.listPriceGroups(club.id),
+    repo.listSuppliers(club.id),
   ]);
 
   return (
@@ -48,6 +50,8 @@ export default async function CatalogoPage({
         currency={club.currency}
         products={products}
         types={types}
+        priceGroups={priceGroups}
+        suppliers={suppliers}
       />
     </div>
   );

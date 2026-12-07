@@ -6,11 +6,17 @@ import type {
   MutationResult,
 } from "../application/booking-repository";
 import type {
+  PriceGroup,
   ProductListItem,
   ProductType,
   SellableProduct,
+  Supplier,
 } from "@/modules/catalog/domain/types";
-import type { ProductValues } from "@/modules/catalog/domain/product-schema";
+import type {
+  PriceGroupValues,
+  ProductValues,
+  SupplierValues,
+} from "@/modules/catalog/domain/product-schema";
 import { totalRecipeCostCents } from "@/modules/catalog/domain/recipe-cost";
 import type {
   Booking,
@@ -255,6 +261,109 @@ async function resolveProductCostAndComponents(
       quantity: c.quantity,
     })),
   };
+}
+
+type ResolveSaleResult =
+  | {
+      ok: true;
+      cost: number;
+      marginPct: number;
+      rounding: number;
+      price: number;
+      priceGroupId: string | null;
+    }
+  | { ok: false; error: string };
+
+/// Si el producto pertenece a un grupo, costo, ganancia, redondeo y precio
+/// salen del grupo.
+async function resolveSalePrice(
+  clubId: string,
+  input: ProductValues,
+  cost: number,
+): Promise<ResolveSaleResult> {
+  const groupId = input.priceGroupId?.trim() ?? "";
+  if (!groupId) {
+    return {
+      ok: true,
+      cost,
+      marginPct: input.marginPct,
+      rounding: input.rounding,
+      price: input.price,
+      priceGroupId: null,
+    };
+  }
+  const group = await prisma.priceGroup.findFirst({
+    where: { id: groupId, clubId },
+    select: {
+      id: true,
+      cost: true,
+      marginPct: true,
+      rounding: true,
+      price: true,
+    },
+  });
+  if (!group) return { ok: false, error: "El grupo de precio no existe" };
+  return {
+    ok: true,
+    cost: group.cost,
+    marginPct: group.marginPct,
+    rounding: group.rounding,
+    price: group.price,
+    priceGroupId: group.id,
+  };
+}
+
+function emptyToNull(value: string | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  return trimmed ? trimmed : null;
+}
+
+async function supplierNameTaken(
+  clubId: string,
+  name: string,
+  exceptId?: string,
+): Promise<boolean> {
+  const clash = await prisma.supplier.findFirst({
+    where: {
+      clubId,
+      name: { equals: name, mode: "insensitive" },
+      ...(exceptId ? { NOT: { id: exceptId } } : {}),
+    },
+    select: { id: true },
+  });
+  return clash !== null;
+}
+
+async function resolveSupplierId(
+  clubId: string,
+  input: ProductValues,
+): Promise<
+  { ok: true; supplierId: string | null } | { ok: false; error: string }
+> {
+  const supplierId = input.supplierId?.trim() ?? "";
+  if (!supplierId) return { ok: true, supplierId: null };
+  const supplier = await prisma.supplier.findFirst({
+    where: { id: supplierId, clubId },
+    select: { id: true },
+  });
+  if (!supplier) return { ok: false, error: "El proveedor no existe" };
+  return { ok: true, supplierId: supplier.id };
+}
+
+async function priceGroupNameTaken(
+  clubId: string,
+  name: string,
+  exceptId?: string,
+): Promise<boolean> {
+  const clash = await prisma.priceGroup.findFirst({
+    where: {
+      clubId,
+      name: { equals: name, mode: "insensitive" },
+      ...(exceptId ? { NOT: { id: exceptId } } : {}),
+    },
+    select: { id: true },
+  });
+  return clash !== null;
 }
 
 /// Convierte "YYYY-MM-DD" a un Date UTC a medianoche (para columnas `@db.Date`).
@@ -1360,11 +1469,200 @@ export class PrismaBookingRepository implements BookingRepository {
     return { ok: true };
   }
 
+  // --- Catálogo: grupos de precio ---
+  async listPriceGroups(clubId: string): Promise<PriceGroup[]> {
+    const rows = await prisma.priceGroup.findMany({
+      where: { clubId },
+      orderBy: { name: "asc" },
+    });
+    return rows.map((g) => ({
+      id: g.id,
+      name: g.name,
+      cost: g.cost,
+      marginPct: g.marginPct,
+      rounding: g.rounding,
+      price: g.price,
+    }));
+  }
+
+  async createPriceGroup(
+    clubId: string,
+    input: PriceGroupValues,
+  ): Promise<MutationResult> {
+    const name = input.name.trim();
+    if (await priceGroupNameTaken(clubId, name)) {
+      return { ok: false, error: "Ya existe un grupo con ese nombre" };
+    }
+    try {
+      await prisma.priceGroup.create({
+        data: {
+          clubId,
+          name,
+          cost: input.cost,
+          marginPct: input.marginPct,
+          rounding: input.rounding,
+          price: input.price,
+        },
+      });
+      return { ok: true };
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") {
+        return { ok: false, error: "Ya existe un grupo con ese nombre" };
+      }
+      throw e;
+    }
+  }
+
+  async updatePriceGroup(
+    clubId: string,
+    id: string,
+    input: PriceGroupValues,
+  ): Promise<MutationResult> {
+    const name = input.name.trim();
+    const current = await prisma.priceGroup.findFirst({
+      where: { id, clubId },
+      select: { id: true },
+    });
+    if (!current) return { ok: false, error: "Grupo no encontrado" };
+    if (await priceGroupNameTaken(clubId, name, id)) {
+      return { ok: false, error: "Ya existe un grupo con ese nombre" };
+    }
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.priceGroup.update({
+          where: { id },
+          data: {
+            name,
+            cost: input.cost,
+            marginPct: input.marginPct,
+            rounding: input.rounding,
+            price: input.price,
+          },
+        });
+        await tx.product.updateMany({
+          where: { clubId, priceGroupId: id },
+          data: {
+            cost: input.cost,
+            marginPct: input.marginPct,
+            rounding: input.rounding,
+            price: input.price,
+          },
+        });
+      });
+      return { ok: true };
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") {
+        return { ok: false, error: "Ya existe un grupo con ese nombre" };
+      }
+      throw e;
+    }
+  }
+
+  async deletePriceGroup(
+    clubId: string,
+    id: string,
+  ): Promise<MutationResult> {
+    const inUse = await prisma.product.count({
+      where: { clubId, priceGroupId: id },
+    });
+    if (inUse > 0) {
+      return { ok: false, error: "El grupo está en uso por productos" };
+    }
+    await prisma.priceGroup.deleteMany({ where: { id, clubId } });
+    return { ok: true };
+  }
+
+  // --- Catálogo: proveedores ---
+  async listSuppliers(clubId: string): Promise<Supplier[]> {
+    const rows = await prisma.supplier.findMany({
+      where: { clubId },
+      orderBy: { name: "asc" },
+    });
+    return rows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      phone: s.phone,
+      email: s.email,
+      notes: s.notes,
+    }));
+  }
+
+  async createSupplier(
+    clubId: string,
+    input: SupplierValues,
+  ): Promise<MutationResult> {
+    const name = input.name.trim();
+    if (await supplierNameTaken(clubId, name)) {
+      return { ok: false, error: "Ya existe un proveedor con ese nombre" };
+    }
+    try {
+      await prisma.supplier.create({
+        data: {
+          clubId,
+          name,
+          phone: emptyToNull(input.phone),
+          email: emptyToNull(input.email),
+          notes: emptyToNull(input.notes),
+        },
+      });
+      return { ok: true };
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") {
+        return { ok: false, error: "Ya existe un proveedor con ese nombre" };
+      }
+      throw e;
+    }
+  }
+
+  async updateSupplier(
+    clubId: string,
+    id: string,
+    input: SupplierValues,
+  ): Promise<MutationResult> {
+    const name = input.name.trim();
+    const current = await prisma.supplier.findFirst({
+      where: { id, clubId },
+      select: { id: true },
+    });
+    if (!current) return { ok: false, error: "Proveedor no encontrado" };
+    if (await supplierNameTaken(clubId, name, id)) {
+      return { ok: false, error: "Ya existe un proveedor con ese nombre" };
+    }
+    try {
+      await prisma.supplier.update({
+        where: { id },
+        data: {
+          name,
+          phone: emptyToNull(input.phone),
+          email: emptyToNull(input.email),
+          notes: emptyToNull(input.notes),
+        },
+      });
+      return { ok: true };
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") {
+        return { ok: false, error: "Ya existe un proveedor con ese nombre" };
+      }
+      throw e;
+    }
+  }
+
+  async deleteSupplier(clubId: string, id: string): Promise<MutationResult> {
+    const inUse = await prisma.product.count({
+      where: { clubId, supplierId: id },
+    });
+    if (inUse > 0) {
+      return { ok: false, error: "El proveedor está en uso por productos" };
+    }
+    await prisma.supplier.deleteMany({ where: { id, clubId } });
+    return { ok: true };
+  }
+
   // --- Catálogo: productos ---
   async listProducts(clubId: string): Promise<ProductListItem[]> {
     const rows = await prisma.product.findMany({
       where: { clubId },
-      include: { type: true },
+      include: { type: true, priceGroup: true, supplier: true },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     });
     return rows.map((p) => ({
@@ -1373,6 +1671,10 @@ export class PrismaBookingRepository implements BookingRepository {
       code: p.code,
       typeId: p.typeId,
       typeName: p.type?.name ?? null,
+      priceGroupId: p.priceGroupId,
+      priceGroupName: p.priceGroup?.name ?? null,
+      supplierId: p.supplierId,
+      supplierName: p.supplier?.name ?? null,
       cost: p.cost,
       marginPct: p.marginPct,
       price: p.price,
@@ -1418,6 +1720,8 @@ export class PrismaBookingRepository implements BookingRepository {
       description: p.description ?? "",
       notes: p.notes ?? "",
       typeId: p.typeId ?? "",
+      priceGroupId: p.priceGroupId ?? "",
+      supplierId: p.supplierId ?? "",
       cost: p.cost,
       marginPct: p.marginPct,
       price: p.price,
@@ -1449,6 +1753,10 @@ export class PrismaBookingRepository implements BookingRepository {
   ): Promise<MutationResult & { id?: string }> {
     const resolved = await resolveProductCostAndComponents(clubId, input);
     if (!resolved.ok) return { ok: false, error: resolved.error };
+    const sale = await resolveSalePrice(clubId, input, resolved.cost);
+    if (!sale.ok) return { ok: false, error: sale.error };
+    const supplier = await resolveSupplierId(clubId, input);
+    if (!supplier.ok) return { ok: false, error: supplier.error };
     try {
       const agg = await prisma.product.aggregate({
         where: { clubId },
@@ -1464,10 +1772,12 @@ export class PrismaBookingRepository implements BookingRepository {
             description: input.description ? input.description : null,
             notes: input.notes ? input.notes : null,
             typeId: input.typeId ? input.typeId : null,
-            cost: resolved.cost,
-            marginPct: input.marginPct,
-            price: input.price,
-            rounding: input.rounding,
+            priceGroupId: sale.priceGroupId,
+            supplierId: supplier.supplierId,
+            cost: sale.cost,
+            marginPct: sale.marginPct,
+            price: sale.price,
+            rounding: sale.rounding,
             stock: input.stock,
             isComposite: input.isComposite,
             baseQuantity: input.isComposite ? 1 : input.baseQuantity,
@@ -1509,6 +1819,10 @@ export class PrismaBookingRepository implements BookingRepository {
     if (!belongs) return { ok: false, error: "Producto no encontrado" };
     const resolved = await resolveProductCostAndComponents(clubId, input, id);
     if (!resolved.ok) return { ok: false, error: resolved.error };
+    const sale = await resolveSalePrice(clubId, input, resolved.cost);
+    if (!sale.ok) return { ok: false, error: sale.error };
+    const supplier = await resolveSupplierId(clubId, input);
+    if (!supplier.ok) return { ok: false, error: supplier.error };
     try {
       await prisma.$transaction(async (tx) => {
         await tx.product.update({
@@ -1519,10 +1833,12 @@ export class PrismaBookingRepository implements BookingRepository {
             description: input.description ? input.description : null,
             notes: input.notes ? input.notes : null,
             typeId: input.typeId ? input.typeId : null,
-            cost: resolved.cost,
-            marginPct: input.marginPct,
-            price: input.price,
-            rounding: input.rounding,
+            priceGroupId: sale.priceGroupId,
+            supplierId: supplier.supplierId,
+            cost: sale.cost,
+            marginPct: sale.marginPct,
+            price: sale.price,
+            rounding: sale.rounding,
             stock: input.stock,
             isComposite: input.isComposite,
             baseQuantity: input.isComposite ? 1 : input.baseQuantity,

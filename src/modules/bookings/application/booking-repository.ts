@@ -21,11 +21,17 @@ import type {
   PlayerAccount,
 } from "@/modules/accounts/domain/types";
 import type {
+  PriceGroup,
   ProductListItem,
   ProductType,
   SellableProduct,
+  Supplier,
 } from "@/modules/catalog/domain/types";
-import type { ProductValues } from "@/modules/catalog/domain/product-schema";
+import type {
+  PriceGroupValues,
+  ProductValues,
+  SupplierValues,
+} from "@/modules/catalog/domain/product-schema";
 
 export type MutationResult = { ok: boolean; error?: string };
 
@@ -140,6 +146,29 @@ export interface BookingRepository {
   createProductType(clubId: string, name: string): Promise<void>;
   updateProductType(clubId: string, id: string, name: string): Promise<void>;
   deleteProductType(clubId: string, id: string): Promise<MutationResult>;
+
+  // Catálogo: grupos de precio
+  listPriceGroups(clubId: string): Promise<PriceGroup[]>;
+  createPriceGroup(
+    clubId: string,
+    input: PriceGroupValues,
+  ): Promise<MutationResult>;
+  updatePriceGroup(
+    clubId: string,
+    id: string,
+    input: PriceGroupValues,
+  ): Promise<MutationResult>;
+  deletePriceGroup(clubId: string, id: string): Promise<MutationResult>;
+
+  // Catálogo: proveedores
+  listSuppliers(clubId: string): Promise<Supplier[]>;
+  createSupplier(clubId: string, input: SupplierValues): Promise<MutationResult>;
+  updateSupplier(
+    clubId: string,
+    id: string,
+    input: SupplierValues,
+  ): Promise<MutationResult>;
+  deleteSupplier(clubId: string, id: string): Promise<MutationResult>;
 
   // Catálogo: productos
   listProducts(clubId: string): Promise<ProductListItem[]>;

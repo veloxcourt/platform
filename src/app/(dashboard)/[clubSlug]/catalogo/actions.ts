@@ -16,10 +16,14 @@ import {
 } from "@/lib/supabase/admin";
 import { exportCatalog } from "@/modules/catalog/application/export-catalog";
 import {
+  priceGroupSchema,
   productSchema,
   productTypeSchema,
+  supplierSchema,
+  type PriceGroupValues,
   type ProductValues,
   type ProductTypeValues,
+  type SupplierValues,
 } from "@/modules/catalog/domain/product-schema";
 import type { SellableProduct } from "@/modules/catalog/domain/types";
 
@@ -72,6 +76,88 @@ export async function deleteProductTypeAction(
   const { repo, clubId } = await resolveClubId(clubSlug);
   if (!clubId) return { ok: false, error: "Club no encontrado" };
   const result = await repo.deleteProductType(clubId, id);
+  if (result.ok) revalidate(clubSlug);
+  return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
+}
+
+// --- Proveedores ---
+export async function createSupplierAction(
+  clubSlug: string,
+  values: SupplierValues,
+): Promise<Result> {
+  const parsed = supplierSchema.safeParse(values);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  }
+  const { repo, clubId } = await resolveClubId(clubSlug);
+  if (!clubId) return { ok: false, error: "Club no encontrado" };
+  const result = await repo.createSupplier(clubId, parsed.data);
+  if (result.ok) revalidate(clubSlug);
+  return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
+}
+
+export async function updateSupplierAction(
+  clubSlug: string,
+  id: string,
+  values: SupplierValues,
+): Promise<Result> {
+  const parsed = supplierSchema.safeParse(values);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
+  }
+  const { repo, clubId } = await resolveClubId(clubSlug);
+  if (!clubId) return { ok: false, error: "Club no encontrado" };
+  const result = await repo.updateSupplier(clubId, id, parsed.data);
+  if (result.ok) revalidate(clubSlug);
+  return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
+}
+
+export async function deleteSupplierAction(
+  clubSlug: string,
+  id: string,
+): Promise<Result> {
+  const { repo, clubId } = await resolveClubId(clubSlug);
+  if (!clubId) return { ok: false, error: "Club no encontrado" };
+  const result = await repo.deleteSupplier(clubId, id);
+  if (result.ok) revalidate(clubSlug);
+  return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
+}
+
+// --- Grupos de precio ---
+export async function createPriceGroupAction(
+  clubSlug: string,
+  values: PriceGroupValues,
+): Promise<Result> {
+  const parsed = priceGroupSchema.safeParse(values);
+  if (!parsed.success) return { ok: false, error: "Datos del grupo inválidos" };
+  const { repo, clubId } = await resolveClubId(clubSlug);
+  if (!clubId) return { ok: false, error: "Club no encontrado" };
+  const result = await repo.createPriceGroup(clubId, parsed.data);
+  if (result.ok) revalidate(clubSlug);
+  return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
+}
+
+export async function updatePriceGroupAction(
+  clubSlug: string,
+  id: string,
+  values: PriceGroupValues,
+): Promise<Result> {
+  const parsed = priceGroupSchema.safeParse(values);
+  if (!parsed.success) return { ok: false, error: "Datos del grupo inválidos" };
+  const { repo, clubId } = await resolveClubId(clubSlug);
+  if (!clubId) return { ok: false, error: "Club no encontrado" };
+  const result = await repo.updatePriceGroup(clubId, id, parsed.data);
+  if (result.ok) revalidate(clubSlug);
+  return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
+}
+
+export async function deletePriceGroupAction(
+  clubSlug: string,
+  id: string,
+): Promise<Result> {
+  const { repo, clubId } = await resolveClubId(clubSlug);
+  if (!clubId) return { ok: false, error: "Club no encontrado" };
+  const result = await repo.deletePriceGroup(clubId, id);
   if (result.ok) revalidate(clubSlug);
   return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Error" };
 }
