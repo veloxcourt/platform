@@ -40,8 +40,8 @@ export default async function CatalogoPage({
         </p>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <ExportCatalogButton clubSlug={clubSlug} />
-          <ClientMenuQrButton clubSlug={clubSlug} />
-          <PriceMenuLinkButton clubSlug={clubSlug} />
+          <ClientMenuQrButton clubSlug={clubSlug} clubName={club.name} />
+          <PriceMenuLinkButton clubSlug={clubSlug} clubName={club.name} />
         </div>
       </div>
 

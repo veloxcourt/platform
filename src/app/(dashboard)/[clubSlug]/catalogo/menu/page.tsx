@@ -35,7 +35,7 @@ export default async function MenuPage({
     <div className="flex flex-col gap-4">
       <div className="flex items-start justify-between gap-4">
         <p className="text-sm text-muted-foreground">{club.name}</p>
-        <PriceMenuLinkButton clubSlug={clubSlug} />
+        <PriceMenuLinkButton clubSlug={clubSlug} clubName={club.name} />
       </div>
       <PriceMenu currency={club.currency} products={products} types={types} />
     </div>
